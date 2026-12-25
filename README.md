@@ -1,39 +1,39 @@
 <div align="center">
 
-# Türkiye Elektrik Panosu
+# Türkiye Electricity Dashboard
 
-**Elektrik bugün hangi saatte ucuz, bir veri merkezinin enerjisi bu fiyatlarla kaça gelir?**
+**Which hours is electricity cheapest today, and what would a data center's energy cost at these prices?**
 
-Saatlik elektrik fiyatını, tüketimi ve üretim kaynaklarını EPİAŞ Şeffaflık Platformu'ndan alan, üstüne veri merkezi maliyeti hesaplayan bir Streamlit uygulaması.
+A Streamlit app that takes Türkiye's hourly electricity prices, consumption and generation by source from the EPİAŞ Transparency Platform, and uses them to estimate the energy cost of a data center.
 
 ![Python](https://img.shields.io/badge/Python-3-2F7FC1)
-![Streamlit](https://img.shields.io/badge/arayüz-Streamlit-c4302b)
-[![Veri](https://img.shields.io/badge/veri-EPİAŞ%20Şeffaflık-E07B39)](https://seffaflik.epias.com.tr)
-[![Testler](https://img.shields.io/badge/testler-8%20geçiyor-2e7d32)](tests/)
-[![Lisans](https://img.shields.io/badge/lisans-Apache--2.0-6b8591)](LICENSE)
+![Streamlit](https://img.shields.io/badge/UI-Streamlit-c4302b)
+[![Data](https://img.shields.io/badge/data-EPİAŞ%20Transparency-E07B39)](https://seffaflik.epias.com.tr)
+[![Tests](https://img.shields.io/badge/tests-8%20passing-2e7d32)](tests/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-6b8591)](LICENSE)
 
-[Ne yapıyor?](#ne-yapıyor) · [Kurulum](#kurulum) · [Nasıl çalışır?](#nasıl-çalışır) · [Hesaplar](#hesaplar) · [Bilinen eksikler](#bilinen-eksikler)
+[What it does](#what-it-does) · [Setup](#setup) · [How it works](#how-it-works) · [Calculations](#calculations) · [Known limitations](#known-limitations) · [Türkçe](README.tr.md)
 
-<img src="docs/pano.png" alt="Pano: ortalama fiyat, tüketim ve yenilenebilir payı; altında IT yükü ve PUE ayarlı veri merkezi maliyet hesaplayıcısı ve saatlik maliyet grafiği" width="820">
+<img src="docs/pano.png" alt="The dashboard: average price, consumption and renewable share; below them a data center cost calculator with IT load and PUE controls, and an hourly cost chart" width="820">
 
-<sub>Görüntü uygulamanın örnek verisiyle alındı, rakamlar gerçek değil.</sub>
+<sub>Screenshots use the app's built-in sample data, so the numbers are not real. The interface is in Turkish.</sub>
 
 </div>
 
-## Ne yapıyor?
+## What it does
 
-En fazla 31 günlük bir tarih aralığı seçiyorsun, pano o günler için şunları gösteriyor:
+Pick a date range of up to 31 days and the dashboard shows:
 
-- **Piyasa:** saatlik piyasa takas fiyatı (PTF), tüketim ve kaynaklara göre üretim
-- **Veri merkezi maliyeti:** IT yükünü (MW) ve PUE değerini girince dönemin enerji bedeli ve bunun ne kadarının soğutma gibi IT dışı işlere gittiği
-- **Kaydırma tasarrufu:** yedekleme, toplu işleme gibi saati değiştirilebilen işler günün en ucuz 6 saatine alınsa kaç TL kazanılacağı
-- **Ucuz saatler:** seçilen dönemde günün ortalamada en ucuz 6 saati
+- **Market:** the hourly market clearing price (PTF in Turkish), consumption, and generation by source
+- **Data center cost:** enter the IT load (MW) and PUE to get the energy cost for the period, and how much of it goes to non-IT uses such as cooling
+- **Savings from shifting load:** how much you would save by moving flexible jobs, such as backups and batch processing, to the 6 cheapest hours of each day
+- **Cheap hours:** the 6 hours of the day that were cheapest on average in the selected period
 
-| Günün ucuz saatleri | Üretim kaynakları |
+| Cheapest hours of the day | Generation by source |
 | --- | --- |
-| ![Saatlere göre ortalama fiyat, en ucuz 6 saat yeşil](docs/ucuz-saatler.png) | ![Kaynaklara göre saatlik üretim](docs/uretim.png) |
+| ![Average price by hour, with the 6 cheapest hours in green](docs/ucuz-saatler.png) | ![Hourly generation by source](docs/uretim.png) |
 
-## Kurulum
+## Setup
 
 ```bash
 git clone https://github.com/sayko89/gdp-dashboard.git
@@ -42,64 +42,64 @@ pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
-Hesap bilgisi girmeden de açılır. O durumda uydurma örnek veri kullanır ve bunu ekranın üstünde yazar.
+The app also opens without an account. In that case it uses made-up sample data and says so at the top of the page.
 
-### Gerçek veri
+### Real data
 
-EPİAŞ API'si kullanıcı adı ve şifre istiyor.
+The EPİAŞ API requires a username and password.
 
-1. [EPİAŞ kayıt sayfasından](https://kayit.epias.com.tr) hesap aç.
-2. `.streamlit/secrets.toml.example` dosyasını `.streamlit/secrets.toml` adıyla kopyala.
-3. E-postanı ve şifreni bu dosyaya yaz. Dosya `.gitignore` içinde, repoya girmez.
+1. Create an account on the [EPİAŞ registration page](https://kayit.epias.com.tr).
+2. Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`.
+3. Put your email and password in that file. It is listed in `.gitignore`, so it stays out of the repo.
 
-Streamlit Community Cloud'da aynı içerik uygulamanın **Secrets** ayarına yazılır.
+On Streamlit Community Cloud, paste the same content into the app's **Secrets** setting.
 
-## Nasıl çalışır?
+## How it works
 
 ```mermaid
 flowchart LR
-  S[secrets.toml] --> G[EPİAŞ girişi<br/>TGT, 90 dk saklanır]
-  G --> F[PTF]
-  G --> T[Gerçek zamanlı tüketim]
-  G --> U[Gerçek zamanlı üretim]
-  F & T & U --> D[Saatlik tablolar<br/>30 dk saklanır]
-  O[Örnek veri] -. hesap yoksa .-> D
-  D --> H[Maliyet ve tasarruf hesabı]
-  D --> P[Streamlit panosu]
+  S[secrets.toml] --> G[EPİAŞ login<br/>TGT, cached 90 min]
+  G --> F[Market clearing price]
+  G --> T[Real-time consumption]
+  G --> U[Real-time generation]
+  F & T & U --> D[Hourly tables<br/>cached 30 min]
+  O[Sample data] -. no account .-> D
+  D --> H[Cost and savings]
+  D --> P[Streamlit dashboard]
   H --> P
 ```
 
-| Dosya | İçinde ne var? |
+| File | What is in it |
 | --- | --- |
-| `epias.py` | EPİAŞ girişi, veri çekme, temizleme ve bütün hesaplar. Streamlit'e bağlı değil. |
-| `streamlit_app.py` | Arayüz ve grafikler |
-| `tests/test_app.py` | Hesapların, veri çevirmenin ve sayfanın testleri |
+| `epias.py` | EPİAŞ login, data fetching, cleaning and all calculations. Does not depend on Streamlit. |
+| `streamlit_app.py` | Interface and charts |
+| `tests/test_app.py` | Tests for the calculations, the data conversion and the page |
 
-## Hesaplar
+## Calculations
 
 ```
-saatlik maliyet = IT yükü (MW) × PUE × 1 saat × PTF (TL/MWh)
-IT dışı kısım   = toplam maliyet × (1 − 1 / PUE)
-günlük tasarruf = kaydırılan enerji (MWh) × (günün ortalama fiyatı − en ucuz 6 saatin ortalaması)
+hourly cost   = IT load (MW) × PUE × 1 hour × price (TL/MWh)
+non-IT part   = total cost × (1 − 1 / PUE)
+daily savings = shifted energy (MWh) × (average price of the day − average of the 6 cheapest hours)
 ```
 
-Yenilenebilir payı hidro, rüzgâr, güneş, jeotermal ve biyokütlenin yurt içi üretime oranı. İthalat ve ihracat bu orana girmiyor. Tasarruf hesabında fiyatı eksik günler atlanıyor.
+The renewable share is hydro, wind, solar, geothermal and biomass divided by domestic generation. Imports and exports are left out. Days with missing prices are skipped in the savings calculation.
 
-## Bilinen eksikler
+## Known limitations
 
-- EPİAŞ bağlantısı resmî dokümana göre yazıldı ve sahte yanıtlarla test edildi, gerçek bir hesapla henüz denenmedi.
-- Maliyet yalnızca PTF üzerinden enerji bedeli. Dağıtım, YEKDEM, vergi ve tedarikçi payı yok, gerçek fatura daha yüksek çıkar.
-- Veri merkezinin yükü gün boyu sabit kabul ediliyor.
-- Tasarruf hesabı, kaydırılan işleri o 6 saatte çalıştıracak boş kapasite olduğunu varsayıyor.
-- Tüketim verisi yaklaşık 2 saat gecikmeli geliyor.
+- The EPİAŞ connection was written from the official documentation and tested with mock responses. It has not been tried with a real account yet.
+- The cost covers energy at the market clearing price only. Distribution, YEKDEM (the renewable support charge), taxes and the supplier's margin are not included, so a real bill would be higher.
+- The data center's load is assumed to be constant all day.
+- The savings figure assumes there is enough spare capacity to run the shifted jobs in those 6 hours.
+- Consumption data arrives about 2 hours late.
 
-## Testler
+## Tests
 
 ```bash
 pip install pytest
 python -m pytest
 ```
 
-## Lisans
+## License
 
-[Apache-2.0](LICENSE). Proje, Streamlit'in [GDP dashboard şablonundan](https://github.com/streamlit/gdp-dashboard-template) başladı.
+[Apache-2.0](LICENSE). The project started from Streamlit's [GDP dashboard template](https://github.com/streamlit/gdp-dashboard-template).
