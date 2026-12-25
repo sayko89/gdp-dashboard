@@ -1,151 +1,211 @@
+"""Türkiye elektrik panosu ve veri merkezi maliyet hesaplayıcısı."""
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import altair as alt
 import streamlit as st
-import pandas as pd
-import math
-from pathlib import Path
 
-# Set the title and favicon that appear in the Browser's tab bar.
-st.set_page_config(
-    page_title='GDP dashboard',
-    page_icon=':earth_americas:', # This is an emoji shortcode. Could be a URL too.
-)
+import epias
 
-# -----------------------------------------------------------------------------
-# Declare some useful functions.
+MAX_DAYS = 31
+CHEAP_HOURS = 6
+COLORS = {
+    "Doğal gaz": "#E07B39",
+    "Kömür": "#6B6B76",
+    "Hidro": "#2F7FC1",
+    "Rüzgâr": "#3FB6A8",
+    "Güneş": "#F2C230",
+    "Jeotermal ve biyokütle": "#6FA84F",
+    "Diğer": "#B58BC4",
+}
 
-@st.cache_data
-def get_gdp_data():
-    """Grab GDP data from a CSV file.
+st.set_page_config(page_title="Türkiye Elektrik Panosu", page_icon="⚡", layout="wide")
 
-    This uses caching to avoid having to read the file every time. If we were
-    reading from an HTTP endpoint instead of a file, it's a good idea to set
-    a maximum age to the cache with the TTL argument: @st.cache_data(ttl='1d')
-    """
 
-    # Instead of a CSV on disk, you could read from an HTTP endpoint here too.
-    DATA_FILENAME = Path(__file__).parent/'data/gdp_data.csv'
-    raw_gdp_df = pd.read_csv(DATA_FILENAME)
+def tr(value: float, digits: int = 0) -> str:
+    """Sayıyı Türkçe biçimde yazar: 1234.5 -> 1.234,5"""
+    if value != value:  # NaN
+        return "–"
+    return f"{value:,.{digits}f}".translate(str.maketrans(",.", ".,"))
 
-    MIN_YEAR = 1960
-    MAX_YEAR = 2022
 
-    # The data above has columns like:
-    # - Country Name
-    # - Country Code
-    # - [Stuff I don't care about]
-    # - GDP for 1960
-    # - GDP for 1961
-    # - GDP for 1962
-    # - ...
-    # - GDP for 2022
-    #
-    # ...but I want this instead:
-    # - Country Name
-    # - Country Code
-    # - Year
-    # - GDP
-    #
-    # So let's pivot all those year-columns into two: Year and GDP
-    gdp_df = raw_gdp_df.melt(
-        ['Country Code'],
-        [str(x) for x in range(MIN_YEAR, MAX_YEAR + 1)],
-        'Year',
-        'GDP',
+def get_credentials():
+    """EPİAŞ bilgilerini secrets.toml'dan okur; yoksa None döner."""
+    try:
+        return st.secrets["epias"]["username"], st.secrets["epias"]["password"]
+    except (KeyError, FileNotFoundError):
+        return None
+
+
+# TGT 2 saat geçerli; süresi dolmadan yenilensin diye 90 dakika saklıyoruz.
+@st.cache_data(ttl="90m", show_spinner=False)
+def cached_tgt(username, _password):
+    return epias.get_tgt(username, _password)
+
+
+@st.cache_data(ttl="30m", show_spinner="EPİAŞ'tan veri alınıyor…")
+def cached_data(start, end, username, _password):
+    return epias.load_all(cached_tgt(username, _password), start, end)
+
+
+def time_axis():
+    return alt.X("saat:T", title=None, axis=alt.Axis(format="%d.%m %H:%M", tickCount=6))
+
+
+def line(series, title, color):
+    frame = series.rename("deger").reset_index()
+    return (
+        alt.Chart(frame)
+        .mark_line(color=color)
+        .encode(
+            x=time_axis(),
+            y=alt.Y("deger:Q", title=title),
+            tooltip=[
+                alt.Tooltip("saat:T", title="Saat", format="%d.%m.%Y %H:%M"),
+                alt.Tooltip("deger:Q", title=title, format=",.0f"),
+            ],
+        )
+        .properties(height=280)
     )
 
-    # Convert years from string to integers
-    gdp_df['Year'] = pd.to_numeric(gdp_df['Year'])
 
-    return gdp_df
-
-gdp_df = get_gdp_data()
-
-# -----------------------------------------------------------------------------
-# Draw the actual page
-
-# Set the title that appears at the top of the page.
-'''
-# :earth_americas: GDP dashboard
-
-Browse GDP data from the [World Bank Open Data](https://data.worldbank.org/) website. As you'll
-notice, the data only goes to 2022 right now, and datapoints for certain years are often missing.
-But it's otherwise a great (and did I mention _free_?) source of data.
-'''
-
-# Add some spacing
-''
-''
-
-min_value = gdp_df['Year'].min()
-max_value = gdp_df['Year'].max()
-
-from_year, to_year = st.slider(
-    'Which years are you interested in?',
-    min_value=min_value,
-    max_value=max_value,
-    value=[min_value, max_value])
-
-countries = gdp_df['Country Code'].unique()
-
-if not len(countries):
-    st.warning("Select at least one country")
-
-selected_countries = st.multiselect(
-    'Which countries would you like to view?',
-    countries,
-    ['DEU', 'FRA', 'GBR', 'BRA', 'MEX', 'JPN'])
-
-''
-''
-''
-
-# Filter the data
-filtered_gdp_df = gdp_df[
-    (gdp_df['Country Code'].isin(selected_countries))
-    & (gdp_df['Year'] <= to_year)
-    & (from_year <= gdp_df['Year'])
-]
-
-st.header('GDP over time', divider='gray')
-
-''
-
-st.line_chart(
-    filtered_gdp_df,
-    x='Year',
-    y='GDP',
-    color='Country Code',
+st.title("⚡ Türkiye Elektrik Panosu")
+st.write(
+    "Saatlik elektrik fiyatı, tüketim ve üretim kaynakları; "
+    "üstüne bir veri merkezinin enerji maliyeti."
 )
 
-''
-''
+today = datetime.now(ZoneInfo(epias.TIMEZONE)).date()
+dates = st.date_input(
+    f"Tarih aralığı (en fazla {MAX_DAYS} gün)",
+    value=(today - timedelta(days=7), today - timedelta(days=1)),
+    max_value=today,
+    format="DD.MM.YYYY",
+)
+if len(dates) != 2:
+    st.info("Bitiş tarihini de seç.")
+    st.stop()
+start, end = dates
+if (end - start).days >= MAX_DAYS:
+    st.warning(f"En fazla {MAX_DAYS} günlük bir aralık seçebilirsin.")
+    st.stop()
 
+credentials = get_credentials()
+if credentials:
+    try:
+        price, consumption, generation = cached_data(start, end, *credentials)
+    except epias.EpiasError as error:
+        st.error(str(error))
+        st.stop()
+else:
+    price, consumption, generation = epias.sample_data(start, end)
+    st.warning(
+        "**Örnek veri gösteriliyor, rakamlar gerçek değil.** Gerçek veri için EPİAŞ "
+        "hesabını README'de anlatıldığı gibi `secrets.toml` dosyasına ekle."
+    )
 
-first_year = gdp_df[gdp_df['Year'] == from_year]
-last_year = gdp_df[gdp_df['Year'] == to_year]
+if price.dropna().empty:
+    st.info("Bu tarihler için fiyat verisi yok.")
+    st.stop()
 
-st.header(f'GDP in {to_year}', divider='gray')
+# --- Özet -------------------------------------------------------------------
+left, middle, right = st.columns(3)
+left.metric("Ortalama fiyat (PTF)", f"{tr(price.mean())} TL/MWh")
+middle.metric("Ortalama tüketim", f"{tr(consumption.mean())} MWh/saat")
+right.metric("Yenilenebilir payı", f"%{tr(epias.renewable_share(generation) * 100, 1)}")
 
-''
+# --- Veri merkezi hesaplayıcısı -----------------------------------------------
+st.header("Veri merkezi enerji maliyeti", divider="gray")
+left, middle, right = st.columns(3)
+it_load = left.number_input("IT yükü (MW)", 0.1, 500.0, 1.0, 0.1)
+pue = middle.slider(
+    "PUE",
+    1.0,
+    2.5,
+    1.5,
+    0.05,
+    help="Tesisin toplam enerjisi / IT ekipmanının enerjisi. 1,0 kusursuz demektir.",
+)
+flexible = right.slider(
+    "Zamanı kaydırılabilen yük (%)",
+    0,
+    50,
+    20,
+    5,
+    help="Yedekleme, toplu işleme, model eğitimi gibi saati değiştirilebilen işler.",
+)
 
-cols = st.columns(4)
+cost = epias.data_center_cost(price, it_load, pue)
+saving = epias.flexible_saving(price, it_load, pue, flexible / 100, CHEAP_HOURS)
+total = cost.sum()
+overhead = total * (1 - 1 / pue)
 
-for i, country in enumerate(selected_countries):
-    col = cols[i % len(cols)]
+left, middle, right = st.columns(3)
+left.metric("Dönem toplamı", f"{tr(total)} TL")
+middle.metric("Bunun IT dışı kısmı (soğutma vb.)", f"{tr(overhead)} TL")
+right.metric(
+    f"En ucuz {CHEAP_HOURS} saate kaydırma tasarrufu",
+    f"{tr(saving)} TL",
+    f"%{tr(saving / total * 100 if total else float('nan'), 1)}",
+    delta_color="off",
+    delta_arrow="off",
+)
+st.altair_chart(line(cost, "Saatlik maliyet (TL)", "#2F7FC1"))
+st.caption(
+    "Yalnızca PTF üzerinden enerji bedelidir; dağıtım, YEKDEM, vergi ve tedarikçi "
+    "payı dahil değildir, gerçek fatura daha yüksek olur. Yük sabit kabul edilir."
+)
 
-    with col:
-        first_gdp = first_year[first_year['Country Code'] == country]['GDP'].iat[0] / 1000000000
-        last_gdp = last_year[last_year['Country Code'] == country]['GDP'].iat[0] / 1000000000
+# --- Piyasa grafikleri ----------------------------------------------------------
+st.header("Fiyat ve tüketim", divider="gray")
+left, right = st.columns(2)
+left.altair_chart(line(price, "PTF (TL/MWh)", "#E07B39"))
+right.altair_chart(line(consumption, "Tüketim (MWh)", "#3FB6A8"))
 
-        if math.isnan(first_gdp):
-            growth = 'n/a'
-            delta_color = 'off'
-        else:
-            growth = f'{last_gdp / first_gdp:,.2f}x'
-            delta_color = 'normal'
+hourly = price.groupby(price.index.hour).mean().rename_axis("saat").rename("fiyat")
+cheapest = hourly.nsmallest(CHEAP_HOURS).index
+hourly = hourly.reset_index()
+hourly["ucuz"] = hourly["saat"].isin(cheapest)
+st.subheader("Günün hangi saati ucuz?")
+st.altair_chart(
+    alt.Chart(hourly)
+    .mark_bar()
+    .encode(
+        x=alt.X("saat:O", title="Saat", axis=alt.Axis(labelAngle=0, labelOverlap=True)),
+        y=alt.Y("fiyat:Q", title="Ortalama PTF (TL/MWh)"),
+        color=alt.condition("datum.ucuz", alt.value("#3FB6A8"), alt.value("#9AA3AE")),
+        tooltip=[
+            alt.Tooltip("saat:O", title="Saat"),
+            alt.Tooltip("fiyat:Q", title="TL/MWh", format=",.0f"),
+        ],
+    )
+    .properties(height=260)
+)
+st.caption(f"Yeşil çubuklar ortalamada en ucuz {CHEAP_HOURS} saat.")
 
-        st.metric(
-            label=f'{country} GDP',
-            value=f'{last_gdp:,.0f}B',
-            delta=growth,
-            delta_color=delta_color
-        )
+st.header("Üretim kaynakları", divider="gray")
+mix = generation.reset_index().melt("saat", var_name="kaynak", value_name="uretim")
+st.altair_chart(
+    alt.Chart(mix)
+    .mark_area()
+    .encode(
+        x=time_axis(),
+        y=alt.Y("uretim:Q", title="Üretim (MWh)", stack=True),
+        color=alt.Color(
+            "kaynak:N",
+            title=None,
+            scale=alt.Scale(domain=list(COLORS), range=list(COLORS.values())),
+            legend=alt.Legend(orient="bottom", columns=2),
+        ),
+        tooltip=[
+            alt.Tooltip("saat:T", title="Saat", format="%d.%m.%Y %H:%M"),
+            alt.Tooltip("kaynak:N", title="Kaynak"),
+            alt.Tooltip("uretim:Q", title="MWh", format=",.0f"),
+        ],
+    )
+    .properties(height=380)
+)
+
+if credentials:
+    st.caption("Kaynak: EPİAŞ Şeffaflık Platformu. Tüketim yaklaşık 2 saat gecikmelidir.")
